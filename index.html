@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ostatni Kwadrat — Obstawianie i Dziury (WebRTC P2P)</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #0c1018;
+      --panel: #151c2b;
+      --panel-2: #1d273b;
+      --text: #eef3ff;
+      --muted: #93a4c4;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+      --trap: #a855f7;
+      --border: rgba(255,255,255,0.1);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand { font-weight: 700; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+    .badge {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.ok { color: #86efac; border-color: rgba(34,197,94,0.4); }
+    .badge.warn { color: #fde68a; border-color: rgba(245,158,11,0.4); }
+    .badge.err { color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .col { display: flex; flex-direction: column; gap: 8px; }
+    label { font-size: 12px; color: var(--muted); }
+    input, select, button {
+      font: inherit;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      color: var(--text);
+      background: var(--panel-2);
+    }
+    input, select { flex: 1; min-width: 120px; }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: transform 0.06s ease, opacity 0.15s ease;
+    }
+    button:active { transform: scale(0.97); }
+    button.primary { background: #0284c7; border-color: #38bdf8; }
+    button.ok { background: #15803d; border-color: #4ade80; }
+    button.warn { background: #b45309; border-color: #fbbf24; }
+    button.trap { background: #7e22ce; border-color: #c084fc; }
+    button.trap.active { box-shadow: 0 0 0 2px #f0abfc; background: #9333ea; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .players-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px; font-size: 12px;
+      background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+    .hud {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      text-align: center;
+    }
+    .hud-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 4px;
+    }
+    .hud-box .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .hud-box .v { font-size: 15px; font-weight: 700; margin-top: 2px; }
+
+    .board-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #080b11;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px;
+    }
+    .board {
+      display: grid;
+      gap: 2px;
+      width: min(92vw, 500px);
+      aspect-ratio: 1 / 1;
+    }
+    .cell {
+      border-radius: 4px;
+      background: #1b2538;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: clamp(8px, 2vw, 14px);
+      position: relative;
+      user-select: none;
+    }
+    .board.trap-targeting .cell.stable-tile {
+      cursor: crosshair;
+      box-shadow: inset 0 0 0 1px rgba(192, 132, 252, 0.75);
+    }
+    .board.trap-targeting .cell.stable-tile:hover {
+      background: rgba(168, 85, 247, 0.35);
+    }
+    .cell.trap-armed {
+      box-shadow: inset 0 0 0 2px #c084fc;
+      background: rgba(168, 85, 247, 0.25);
+    }
+    .cell.hole-tile {
+      background: #3b0a12;
+      box-shadow: inset 0 0 0 2px #ef4444;
+      color: #fecaca;
+    }
+    .cell.hole-tile::after {
+      content: "✕";
+      font-size: clamp(9px, 2vw, 14px);
+      opacity: 0.75;
+    }
+    .cell.preview-path {
+      box-shadow: inset 0 0 0 2px #38bdf8;
+      background: rgba(56, 189, 248, 0.22);
+    }
+    .cell.me {
+      outline: 2px solid #ffffff;
+      z-index: 2;
+    }
+    .cell.hit-player {
+      animation: hitFlash 0.45s infinite alternate;
+      z-index: 3;
+    }
+    .cell .away {
+      position: absolute;
+      top: -2px; right: -2px;
+      font-size: 9px; background: #000; color: #fff;
+      border-radius: 999px; padding: 0 3px;
+    }
+    @keyframes hitFlash {
+      from { box-shadow: 0 0 0 2px #ef4444, inset 0 0 0 2px #ffffff; }
+      to { box-shadow: 0 0 10px 3px #f97316, inset 0 0 0 2px #fef08a; }
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .dpad button { padding: 13px 0; font-size: 18px; }
+    .actions { display: flex; flex-direction: column; gap: 6px; }
+    .actions button { flex: 1; font-size: 13px; }
+
+    .log {
+      font-size: 12px;
+      color: var(--muted);
+      max-height: 120px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .hidden { display: none !important; }
+    .banner {
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+    .plan-info {
+      font-size: 12px;
+      color: #7dd3fc;
+      text-align: center;
+    }
+    .plan-info.reveal { color: #fca5a5; font-weight: 700; }
+    .legend {
+      display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted);
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Ostatni Kwadrat</span>
+      <span id="roomBadge" class="badge">Brak pokoju</span>
+    </div>
+    <div class="row" style="gap:6px">
+      <span id="netBadge" class="badge">Offline</span>
+      <span id="roleBadge" class="badge">Gość</span>
+    </div>
+  </header>
+
+  <main>
+    <div id="reconnectBanner" class="banner hidden"></div>
+
+    <!-- LOBBY -->
+    <section id="lobbyCard" class="card col">
+      <div class="row">
+        <div class="col" style="flex:1; min-width:150px">
+          <label for="nickInput">Twój nick</label>
+          <input id="nickInput" maxlength="14" placeholder="np. Kuba" />
+        </div>
+        <div class="col" style="flex:1; min-width:130px">
+          <label for="codeInput">Kod pokoju (2–6 graczy)</label>
+          <input id="codeInput" maxlength="8" placeholder="np. KWAD4A" style="text-transform:uppercase" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col" style="min-width:135px">
+          <label for="gridSelect">Rozmiar planszy</label>
+          <select id="gridSelect">
+            <option value="8">8 × 8</option>
+            <option value="10" selected>10 × 10</option>
+            <option value="12">12 × 12</option>
+            <option value="14">14 × 14</option>
+            <option value="16">16 × 16</option>
+          </select>
+        </div>
+        <button id="createBtn" class="primary" style="align-self:flex-end">Utwórz pokój (Host)</button>
+        <button id="joinBtn" class="ok" style="align-self:flex-end">Dołącz po kodzie</button>
+      </div>
+
+      <div id="lobbyStatus" class="col hidden" style="margin-top:6px">
+        <div class="row" style="justify-content:space-between">
+          <div><strong>Gracze w pokoju:</strong> <span id="playerCount">0</span>/6</div>
+          <button id="copyCodeBtn" type="button">Kopiuj kod</button>
+        </div>
+        <div id="lobbyPlayers" class="players-list"></div>
+        <div class="row" style="margin-top:8px">
+          <button id="startBtn" class="ok hidden" style="flex:1">Start gry</button>
+          <button id="leaveBtn" type="button">Wyjdź z pokoju</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- GRA -->
+    <section id="gameSection" class="col hidden">
+      <div class="hud">
+        <div class="hud-box"><div class="k">Runda</div><div id="hudRound" class="v">1</div></div>
+        <div class="hud-box"><div class="k">Faza</div><div id="hudPhase" class="v">Ruch</div></div>
+        <div class="hud-box"><div class="k">Życia</div><div id="hudHp" class="v">3/3</div></div>
+        <div class="hud-box"><div class="k">Seria</div><div id="hudStreak" class="v">0/5</div></div>
+        <div class="hud-box"><div class="k">Gotowi</div><div id="hudReady" class="v">0/0</div></div>
+      </div>
+
+      <div class="legend">
+        <span><i class="swatch" style="background:#1b2538"></i>Stabilne</span>
+        <span><i class="swatch" style="background:rgba(56,189,248,0.45)"></i>Twój plan (max 3)</span>
+        <span><i class="swatch" style="background:rgba(168,85,247,0.45);border:1px solid #c084fc"></i>Twoja pułapka</span>
+        <span><i class="swatch" style="background:#3b0a12;border:1px solid #ef4444"></i>Dziura (po odsłonięciu)</span>
+      </div>
+
+      <div class="board-wrap">
+        <div id="board" class="board"></div>
+      </div>
+
+      <div class="card col">
+        <div id="planInfo" class="plan-info">Ustaw pionek (0–3 kroki) i zatwierdź ruch.</div>
+        <button id="trapBtn" class="trap hidden">🎯 Zaznacz dodatkowe pole na tę rundę</button>
+        <div class="controls">
+          <div class="dpad">
+            <div></div>
+            <button data-dir="up">▲</button>
+            <div></div>
+            <button data-dir="left">◀</button>
+            <button data-dir="down">▼</button>
+            <button data-dir="right">▶</button>
+          </div>
+          <div class="actions">
+            <button id="undoBtn" type="button">Cofnij krok</button>
+            <button id="confirmBtn" class="ok">Zatwierdź ruch</button>
+            <button id="restartBtn" class="primary hidden">Nowa gra (Host)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div id="gamePlayers" class="players-list" style="margin-top:0; margin-bottom:8px"></div>
+        <div id="log" class="log"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const MAX_PLAYERS = 6;
+    const MAX_HP = 3;
+    const MAX_STEPS = 3;
+    const STREAK_FOR_TRAP = 5;
+    const REVEAL_SECONDS = 5;
+    const COLORS = ['#38bdf8', '#f43f5e', '#22c55e', '#f59e0b', '#a855f7', '#ec4899'];
+    const PEER_PREFIX = 'ostatni-kwadrat-turn-v3-';
+
+    const TILE_STABLE = 0;
+    const TILE_HOLE = 1;
+
+    const els = {
+      roomBadge: document.getElementById('roomBadge'),
+      netBadge: document.getElementById('netBadge'),
+      roleBadge: document.getElementById('roleBadge'),
+      reconnectBanner: document.getElementById('reconnectBanner'),
+      nickInput: document.getElementById('nickInput'),
+      codeInput: document.getElementById('codeInput'),
+      gridSelect: document.getElementById('gridSelect'),
+      createBtn: document.getElementById('createBtn'),
+      joinBtn: document.getElementById('joinBtn'),
+      lobbyStatus: document.getElementById('lobbyStatus'),
+      playerCount: document.getElementById('playerCount'),
+      lobbyPlayers: document.getElementById('lobbyPlayers'),
+      copyCodeBtn: document.getElementById('copyCodeBtn'),
+      startBtn: document.getElementById('startBtn'),
+      leaveBtn: document.getElementById('leaveBtn'),
+      gameSection: document.getElementById('gameSection'),
+      hudRound: document.getElementById('hudRound'),
+      hudPhase: document.getElementById('hudPhase'),
+      hudHp: document.getElementById('hudHp'),
+      hudStreak: document.getElementById('hudStreak'),
+      hudReady: document.getElementById('hudReady'),
+      board: document.getElementById('board'),
+      planInfo: document.getElementById('planInfo'),
+      trapBtn: document.getElementById('trapBtn'),
+      undoBtn: document.getElementById('undoBtn'),
+      confirmBtn: document.getElementById('confirmBtn'),
+      restartBtn: document.getElementById('restartBtn'),
+      gamePlayers: document.getElementById('gamePlayers'),
+      log: document.getElementById('log'),
+    };
+
+    function getOrCreatePlayerId() {
+      const key = 'ok_player_id';
+      let id = localStorage.getItem(key) || sessionStorage.getItem(key);
+      if (!id) id = 'p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      localStorage.setItem(key, id);
+      sessionStorage.setItem(key, id);
+      return id;
+    }
+
+    function saveSession(roomCode, isHost, nick) {
+      localStorage.setItem('ok_session', JSON.stringify({ roomCode, isHost, nick, ts: Date.now() }));
+    }
+    function clearSession() { localStorage.removeItem('ok_session'); }
+    function loadSession() {
+      try {
+        const raw = localStorage.getItem('ok_session');
+        if (!raw) return null;
+        const s = JSON.parse(raw);
+        if (Date.now() - s.ts > 1000 * 60 * 60 * 6) return null;
+        return s;
+      } catch { return null; }
+    }
+
+    const myId = getOrCreatePlayerId();
+    els.nickInput.value = localStorage.getItem('ok_nick') || ('Gracz_' + myId.slice(-3));
+
+    let peer = null;
+    let isHost = false;
+    let roomCode = '';
+    let hostConn = null;
+    let clientConns = new Map();
+    let pendingMoves = new Map(); // host: playerId -> {x,y}
+    let playerTraps = new Map();  // host: playerId -> tileIndex
+    let myPlannedPath = [];       // klient: array of {x,y}
+    let myTrapIndex = null;       // klient: podgląd własnej pułapki
+    let trapMode = false;
+    let revealTimer = null;
+    let reconnectTimer = null;
+    let heartbeatTimer = null;
+    let intentionalLeave = false;
+
+    let state = {
+      phase: 'lobby', // lobby | planning | reveal | finished
+      revealLeft: 0,
+      gridSize: 10,
+      round: 1,
+      winnerId: null,
+      tiles: [],      // w fazie reveal pokazuje dziury (1), w planning wszystkie 0
+      hitPlayerIds: [], // gracze, którzy trafili na dziurę w tej rundzie
+      players: {},
+      logs: []
+    };
+
+    function setNetBadge(text, cls = '') {
+      els.netBadge.textContent = text;
+      els.netBadge.className = 'badge ' + cls;
+    }
+    function showBanner(msg) {
+      els.reconnectBanner.textContent = msg;
+      els.reconnectBanner.classList.remove('hidden');
+    }
+    function hideBanner() { els.reconnectBanner.classList.add('hidden'); }
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    function normalizeCode(v) {
+      return (v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    }
+    function pushLog(msg) {
+      const line = `[R${state.round}] ${msg}`;
+      state.logs = [line, ...state.logs].slice(0, 35);
+      renderLog();
+    }
+    function renderLog() {
+      els.log.innerHTML = state.logs.map(l => `<div>${escapeHtml(l)}</div>`).join('');
+    }
+    function idxOf(x, y) { return y * state.gridSize + x; }
+
+    function createPeer(peerId) {
+      if (peer) { try { peer.destroy(); } catch {} peer = null; }
+      const cfg = {
+        debug: 0,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' }
+          ]
+        }
+      };
+      peer = peerId ? new Peer(peerId, cfg) : new Peer(cfg);
+      peer.on('disconnected', () => {
+        setNetBadge('Rozłączono', 'warn');
+        if (!intentionalLeave && peer && !peer.destroyed) { try { peer.reconnect(); } catch {} }
+      });
+      peer.on('error', (err) => {
+        if (err.type === 'unavailable-id' && isHost) {
+          showBanner('Ten kod pokoju jest już zajęty. Zmień kod lub dołącz.');
+          setNetBadge('Kod zajęty', 'err');
+        } else if (!intentionalLeave) {
+          setNetBadge('Błąd P2P', 'err');
+          scheduleClientReconnect();
+        }
+      });
+    }
+
+    // ================= HOST =================
+    function hostRoom(code, gridSize, nick) {
+      intentionalLeave = false;
+      isHost = true;
+      roomCode = code;
+      saveSession(roomCode, true, nick);
+      pendingMoves.clear();
+      playerTraps.clear();
+
+      state = {
+        phase: 'lobby',
+        revealLeft: 0,
+        gridSize,
+        round: 1,
+        winnerId: null,
+        tiles: new Array(gridSize * gridSize).fill(TILE_STABLE),
+        hitPlayerIds: [],
+        players: {
+          [myId]: {
+            id: myId, nick, color: COLORS[0],
+            x: Math.floor(gridSize / 2), y: Math.floor(gridSize / 2),
+            hp: MAX_HP, streak: 0, hasTrap: false,
+            alive: true, ready: false, away: false, connected: true,
+            score: 0, lastSeen: Date.now()
+          }
+        },
+        logs: []
+      };
+      pushLog(`Utworzono pokój ${code} (${gridSize}×${gridSize}).`);
+
+      createPeer(PEER_PREFIX + code);
+      peer.on('open', () => {
+        setNetBadge('Host P2P aktywny', 'ok');
+        hideBanner();
+        renderAll();
+      });
+      peer.on('connection', (conn) => {
+        conn.on('open', () => conn.on('data', (msg) => handleHostMessage(conn, msg)));
+        conn.on('close', () => markDisconnectedByConn(conn));
+        conn.on('error', () => markDisconnectedByConn(conn));
+      });
+      renderAll();
+    }
+
+    function markDisconnectedByConn(conn) {
+      for (const [pid, c] of clientConns.entries()) {
+        if (c === conn) {
+          clientConns.delete(pid);
+          if (state.players[pid]) {
+            state.players[pid].connected = false;
+            pushLog(`${state.players[pid].nick} utracił połączenie (slot zachowany).`);
+            broadcastState();
+          }
+        }
+      }
+    }
+
+    function handleHostMessage(conn, msg) {
+      if (!msg || !msg.type || !msg.playerId) return;
+      const pid = msg.playerId;
+
+      if (msg.type === 'JOIN' || msg.type === 'REJOIN') {
+        const existing = state.players[pid];
+        if (!existing && Object.keys(state.players).length >= MAX_PLAYERS) {
+          conn.send({ type: 'ERR', reason: 'Pokój jest pełny (max 6 graczy).' });
+          return;
+        }
+        clientConns.set(pid, conn);
+
+        if (existing) {
+          existing.nick = (msg.nick || existing.nick).slice(0, 14);
+          existing.connected = true;
+          existing.away = false;
+          existing.lastSeen = Date.now();
+          pushLog(`${existing.nick} wrócił do gry.`);
+        } else {
+          const usedColors = Object.values(state.players).map(p => p.color);
+          const color = COLORS.find(c => !usedColors.includes(c)) || COLORS[Object.keys(state.players).length % COLORS.length];
+          const pos = findSafeSpawn();
+          state.players[pid] = {
+            id: pid,
+            nick: (msg.nick || 'Gracz').slice(0, 14),
+            color, x: pos.x, y: pos.y,
+            hp: MAX_HP, streak: 0, hasTrap: false,
+            alive: true, ready: false, away: false, connected: true,
+            score: 0, lastSeen: Date.now()
+          };
+          pushLog(`${state.players[pid].nick} dołączył do pokoju.`);
+        }
+        broadcastState();
+        return;
+      }
+
+      const p = state.players[pid];
+      if (!p) return;
+      p.lastSeen = Date.now();
+      p.connected = true;
+
+      if (msg.type === 'AWAY') {
+        p.away = !!msg.away;
+        broadcastState();
+      } else if (msg.type === 'PING') {
+        conn.send({ type: 'PONG' });
+      } else if (msg.type === 'SET_TRAP' && state.phase === 'planning' && p.alive && p.hasTrap) {
+        setPlayerTrap(pid, msg.x, msg.y);
+      } else if (msg.type === 'SUBMIT_MOVE' && state.phase === 'planning' && p.alive && !p.ready) {
+        registerMove(pid, msg.target);
+      }
+    }
+
+    function setPlayerTrap(pid, x, y) {
+      const p = state.players[pid];
+      if (!p || !p.alive || !p.hasTrap || state.phase !== 'planning') return;
+      if (x < 0 || y < 0 || x >= state.gridSize || y >= state.gridSize) return;
+      playerTraps.set(pid, idxOf(x, y));
+      pushLog(`🎯 ${p.nick} wytypował dodatkowe pole (${x + 1}, ${y + 1}).`);
+    }
+
+    function findSafeSpawn() {
+      const n = state.gridSize;
+      const occupied = new Set(Object.values(state.players).filter(p => p.alive).map(p => `${p.x},${p.y}`));
+      for (let i = 0; i < 120; i++) {
+        const x = Math.floor(Math.random() * n);
+        const y = Math.floor(Math.random() * n);
+        if (!occupied.has(`${x},${y}`)) return { x, y };
+      }
+      return { x: Math.floor(n / 2), y: Math.floor(n / 2) };
+    }
+
+    function startGame() {
+      if (!isHost) return;
+      clearInterval(revealTimer);
+      const n = parseInt(els.gridSelect.value, 10) || state.gridSize;
+      state.gridSize = n;
+      state.round = 1;
+      state.phase = 'planning';
+      state.revealLeft = 0;
+      state.winnerId = null;
+      state.tiles = new Array(n * n).fill(TILE_STABLE);
+      state.hitPlayerIds = [];
+      pendingMoves.clear();
+      playerTraps.clear();
+      myPlannedPath = [];
+      myTrapIndex = null;
+      trapMode = false;
+
+      const spots = [
+        [1, 1], [n - 2, n - 2], [n - 2, 1], [1, n - 2],
+        [Math.floor(n / 2), 1], [Math.floor(n / 2), n - 2]
+      ];
+      Object.values(state.players).forEach((p, idx) => {
+        const [sx, sy] = spots[idx % spots.length];
+        p.x = sx; p.y = sy;
+        p.hp = MAX_HP;
+        p.streak = 0;
+        p.hasTrap = false;
+        p.alive = true;
+        p.ready = false;
+        p.score = 0;
+      });
+
+      pushLog(`Runda #1: obstawcie pola (max ${MAX_STEPS} kroki). Dziury pojawią się po zatwierdzeniu wszystkich.`);
+      broadcastState();
+    }
+
+    function registerMove(pid, target) {
+      const p = state.players[pid];
+      if (!p || !p.alive) return;
+
+      const tx = target ? target.x : p.x;
+      const ty = target ? target.y : p.y;
+      const dist = Math.abs(tx - p.x) + Math.abs(ty - p.y);
+      const validBounds = tx >= 0 && ty >= 0 && tx < state.gridSize && ty < state.gridSize;
+
+      const finalTarget = (validBounds && dist <= MAX_STEPS) ? { x: tx, y: ty } : { x: p.x, y: p.y };
+      pendingMoves.set(pid, finalTarget);
+      p.ready = true;
+      pushLog(`${p.nick} zatwierdził pozycję.`);
+
+      const alive = Object.values(state.players).filter(pl => pl.alive);
+      if (alive.length > 0 && alive.every(pl => pl.ready)) {
+        revealAndResolveRound();
+      } else {
+        broadcastState();
+      }
+    }
+
+    function revealAndResolveRound() {
+      const alive = Object.values(state.players).filter(p => p.alive);
+      const n = state.gridSize;
+      const total = n * n;
+
+      // 1. Ustawienie pionków na obstawionych polach (kolizja = obaj zostają na miejscu)
+      const targetsCount = new Map();
+      for (const p of alive) {
+        const t = pendingMoves.get(p.id) || { x: p.x, y: p.y };
+        const key = `${t.x},${t.y}`;
+        targetsCount.set(key, (targetsCount.get(key) || 0) + 1);
+      }
+      for (const p of alive) {
+        const t = pendingMoves.get(p.id) || { x: p.x, y: p.y };
+        if (targetsCount.get(`${t.x},${t.y}`) > 1) {
+          pushLog(`💥 Kolizja! ${p.nick} został na miejscu (${p.x + 1},${p.y + 1}).`);
+        } else {
+          p.x = t.x;
+          p.y = t.y;
+        }
+      }
+
+      // 2. Losowanie dziur dopiero po ustawieniu wszystkich graczy
+      const holes = new Array(total).fill(TILE_STABLE);
+      const holeCount = Math.max(4, Math.min(total - 2, Math.floor(total * 0.22) + Math.floor(state.round * 0.5)));
+      const pool = Array.from({ length: total }, (_, i) => i);
+      for (let k = 0; k < holeCount && pool.length > 0; k++) {
+        const r = Math.floor(Math.random() * pool.length);
+        holes[pool.splice(r, 1)[0]] = TILE_HOLE;
+      }
+
+      // 3. Dodatkowe pola zaznaczone przez graczy z 5-rundową serią
+      for (const [pid, tileIdx] of playerTraps.entries()) {
+        const p = state.players[pid];
+        if (p && p.alive && p.hasTrap && tileIdx >= 0 && tileIdx < total) {
+          holes[tileIdx] = TILE_HOLE;
+          p.hasTrap = false;
+          p.streak = 0;
+          pushLog(`🎯 Pułapka ${p.nick} aktywowana na polu (${(tileIdx % n) + 1},${Math.floor(tileIdx / n) + 1})!`);
+        }
+      }
+      playerTraps.clear();
+
+      // 4. Sprawdzenie kto trafił na dziurę i utrata 1 życia
+      const hitIds = [];
+      for (const p of alive) {
+        if (holes[idxOf(p.x, p.y)] === TILE_HOLE) {
+          hitIds.push(p.id);
+          p.hp -= 1;
+          p.streak = 0;
+          if (p.hp <= 0) {
+            p.hp = 0;
+            p.alive = false;
+            pushLog(`☠ ${p.nick} trafił na dziurę i odpadł!`);
+          } else {
+            pushLog(`💔 ${p.nick} trafił na dziurę i stracił 1 życie (zostało ${p.hp})!`);
+          }
+        } else {
+          p.score += 1;
+          if (!p.hasTrap) {
+            p.streak += 1;
+            if (p.streak >= STREAK_FOR_TRAP) {
+              p.hasTrap = true;
+              pushLog(`🎯 ${p.nick} ma ${STREAK_FOR_TRAP} rund bez straty życia — odblokował dodatkowy kwadrat!`);
+            }
+          }
+        }
+      }
+
+      state.phase = 'reveal';
+      state.revealLeft = REVEAL_SECONDS;
+      state.tiles = holes;
+      state.hitPlayerIds = hitIds;
+      pendingMoves.clear();
+      broadcastState();
+
+      clearInterval(revealTimer);
+      revealTimer = setInterval(() => {
+        if (!isHost || state.phase !== 'reveal') {
+          clearInterval(revealTimer);
+          return;
+        }
+        state.revealLeft -= 1;
+        if (state.revealLeft > 0) {
+          broadcastState();
+          return;
+        }
+        clearInterval(revealTimer);
+        finishRevealAndStartNextRound();
+      }, 1000);
+    }
+
+    function finishRevealAndStartNextRound() {
+      const stillAlive = Object.values(state.players).filter(p => p.alive);
+      const totalPlayers = Object.keys(state.players).length;
+
+      if ((totalPlayers >= 2 && stillAlive.length <= 1) || (totalPlayers === 1 && stillAlive.length === 0)) {
+        state.phase = 'finished';
+        state.winnerId = stillAlive[0] ? stillAlive[0].id : null;
+        if (stillAlive[0]) {
+          stillAlive[0].score += 5;
+          pushLog(`👑 Zwycięzca: ${stillAlive[0].nick}!`);
+        } else {
+          pushLog('Wszyscy odpadli — remis!');
+        }
+        broadcastState();
+        return;
+      }
+
+      // Reset dziur i przeniesienie rannych graczy na bezpieczne pola przed nowym obstawianiem
+      const hitSet = new Set(state.hitPlayerIds);
+      for (const p of stillAlive) {
+        if (hitSet.has(p.id)) {
+          const safe = findSafeSpawn();
+          p.x = safe.x;
+          p.y = safe.y;
+        }
+        p.ready = false;
+      }
+
+      state.round += 1;
+      state.phase = 'planning';
+      state.revealLeft = 0;
+      state.tiles = new Array(state.gridSize * state.gridSize).fill(TILE_STABLE);
+      state.hitPlayerIds = [];
+      myPlannedPath = [];
+      myTrapIndex = null;
+      trapMode = false;
+      pushLog(`Dziury zniknęły! Runda #${state.round} — obstawcie nowe pola.`);
+      broadcastState();
+    }
+
+    function broadcastState() {
+      const payload = { type: 'STATE', state };
+      for (const [pid, conn] of clientConns.entries()) {
+        if (conn && conn.open) {
+          try { conn.send(payload); } catch {}
+        } else {
+          clientConns.delete(pid);
+        }
+      }
+      renderAll();
+    }
+
+    // ================= KLIENT =================
+    function joinRoom(code, nick, isRejoin = false) {
+      intentionalLeave = false;
+      isHost = false;
+      roomCode = code;
+      saveSession(roomCode, false, nick);
+
+      createPeer(null);
+      setNetBadge(isRejoin ? 'Wznawiam...' : 'Łączenie...', 'warn');
+      peer.on('open', () => connectToHost(code, nick, isRejoin));
+      startClientHeartbeat();
+      renderAll();
+    }
+
+    function connectToHost(code, nick, isRejoin) {
+      if (!peer || peer.destroyed) return;
+      const conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+      hostConn = conn;
+
+      conn.on('open', () => {
+        setNetBadge('Połączono P2P', 'ok');
+        hideBanner();
+        conn.send({ type: isRejoin ? 'REJOIN' : 'JOIN', playerId: myId, nick });
+      });
+      conn.on('data', (msg) => {
+        if (!msg) return;
+        if (msg.type === 'STATE') {
+          const prevRound = state.round;
+          const prevPhase = state.phase;
+          state = msg.state;
+          if (state.round !== prevRound || (prevPhase === 'reveal' && state.phase === 'planning')) {
+            myPlannedPath = [];
+            myTrapIndex = null;
+            trapMode = false;
+          }
+          renderAll();
+        } else if (msg.type === 'ERR') {
+          showBanner(msg.reason);
+          setNetBadge('Błąd', 'err');
+        }
+      });
+      conn.on('close', () => {
+        setNetBadge('Zerwano — ponawiam', 'warn');
+        scheduleClientReconnect();
+      });
+      conn.on('error', () => {
+        setNetBadge('Błąd połączenia', 'err');
+        scheduleClientReconnect();
+      });
+    }
+
+    function scheduleClientReconnect() {
+      if (isHost || intentionalLeave || !roomCode || reconnectTimer) return;
+      showBanner('Utracono połączenie. Automatyczny powrót do pokoju...');
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        joinRoom(roomCode, els.nickInput.value.trim() || 'Gracz', true);
+      }, 2200);
+    }
+
+    function startClientHeartbeat() {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = setInterval(() => {
+        if (!isHost && hostConn && hostConn.open) {
+          try { hostConn.send({ type: 'PING', playerId: myId }); } catch {}
+        }
+      }, 4000);
+    }
+
+    function leaveRoom() {
+      intentionalLeave = true;
+      clearInterval(revealTimer);
+      clearInterval(heartbeatTimer);
+      clearTimeout(reconnectTimer);
+      clearSession();
+      if (hostConn) try { hostConn.close(); } catch {}
+      for (const c of clientConns.values()) try { c.close(); } catch {}
+      clientConns.clear();
+      if (peer) try { peer.destroy(); } catch {}
+      peer = null;
+      isHost = false;
+      roomCode = '';
+      myPlannedPath = [];
+      myTrapIndex = null;
+      trapMode = false;
+      state.phase = 'lobby';
+      setNetBadge('Offline');
+      hideBanner();
+      renderAll();
+    }
+
+    // ================= PLANOWANIE RUCHU & PUŁAPKI =================
+    function planStep(dir) {
+      if (trapMode) return;
+      const me = state.players[myId];
+      if (!me || !me.alive || me.ready || state.phase !== 'planning') return;
+      if (myPlannedPath.length >= MAX_STEPS) return;
+
+      const cur = myPlannedPath.length ? myPlannedPath[myPlannedPath.length - 1] : { x: me.x, y: me.y };
+      const deltas = { up: [0,-1], down: [0,1], left: [-1,0], right: [1,0] };
+      const d = deltas[dir];
+      if (!d) return;
+
+      const nx = cur.x + d[0];
+      const ny = cur.y + d[1];
+      if (nx < 0 || ny < 0 || nx >= state.gridSize || ny >= state.gridSize) return;
+
+      myPlannedPath.push({ x: nx, y: ny });
+      renderAll();
+    }
+
+    function undoStep() {
+      if (myPlannedPath.length > 0) {
+        myPlannedPath.pop();
+        renderAll();
+      }
+    }
+
+    function confirmMove() {
+      const me = state.players[myId];
+      if (!me || !me.alive || me.ready || state.phase !== 'planning') return;
+      trapMode = false;
+      const target = myPlannedPath.length ? myPlannedPath[myPlannedPath.length - 1] : { x: me.x, y: me.y };
+
+      if (isHost) {
+        registerMove(myId, target);
+      } else if (hostConn && hostConn.open) {
+        hostConn.send({ type: 'SUBMIT_MOVE', playerId: myId, target });
+        me.ready = true;
+        renderAll();
+      }
+    }
+
+    function handleBoardClick(x, y) {
+      if (!trapMode) return;
+      const me = state.players[myId];
+      if (!me || !me.alive || !me.hasTrap || state.phase !== 'planning') {
+        trapMode = false;
+        renderAll();
+        return;
+      }
+      const idx = idxOf(x, y);
+      myTrapIndex = idx;
+      trapMode = false;
+      if (isHost) {
+        setPlayerTrap(myId, x, y);
+        renderAll();
+      } else if (hostConn && hostConn.open) {
+        hostConn.send({ type: 'SET_TRAP', playerId: myId, x, y });
+        renderAll();
+      }
+    }
+
+    // ================= RENDER =================
+    function renderAll() {
+      els.roomBadge.textContent = roomCode ? `Pokój: ${roomCode}` : 'Brak pokoju';
+      els.roleBadge.textContent = roomCode ? (isHost ? 'Host' : 'Gracz') : 'Gość';
+
+      const players = Object.values(state.players || {});
+      els.lobbyStatus.classList.toggle('hidden', !roomCode);
+      els.startBtn.classList.toggle('hidden', !isHost);
+      els.restartBtn.classList.toggle('hidden', !isHost);
+      els.gameSection.classList.toggle('hidden', state.phase === 'lobby');
+
+      els.playerCount.textContent = players.length;
+      const chipsHtml = players.map(p => {
+        const status = !p.connected ? ' (offline)' : (p.away ? ' (w tle)' : '');
+        const rdy = state.phase === 'planning' && p.alive ? (p.ready ? ' ✓' : ' …') : '';
+        const dead = state.phase !== 'lobby' && !p.alive ? ' ☠' : '';
+        const hpTxt = state.phase !== 'lobby' ? ` ♥${p.hp}` : '';
+        const trapTxt = p.hasTrap ? ' 🎯' : '';
+        const crown = state.winnerId === p.id ? ' 👑' : '';
+        return `<span class="chip"><span class="dot" style="background:${p.color}"></span>${escapeHtml(p.nick)}${hpTxt}${trapTxt}${rdy}${dead}${crown}${status}</span>`;
+      }).join('');
+      els.lobbyPlayers.innerHTML = chipsHtml;
+      els.gamePlayers.innerHTML = chipsHtml;
+
+      if (state.phase === 'lobby') return;
+
+      const n = state.gridSize;
+      const alive = players.filter(p => p.alive);
+      const readyCount = alive.filter(p => p.ready).length;
+      const me = state.players[myId];
+
+      els.hudRound.textContent = state.round;
+      els.hudPhase.textContent = state.phase === 'reveal' ? `${state.revealLeft}s` : 'Ruch';
+      els.hudHp.textContent = me ? `${me.hp}/${MAX_HP}` : `0/${MAX_HP}`;
+      els.hudStreak.textContent = me ? (me.hasTrap ? '🎯' : `${me.streak}/${STREAK_FOR_TRAP}`) : `0/${STREAK_FOR_TRAP}`;
+      els.hudReady.textContent = `${readyCount}/${alive.length}`;
+
+      const canAct = me && me.alive && !me.ready && state.phase === 'planning';
+      els.undoBtn.disabled = !canAct || myPlannedPath.length === 0;
+      els.confirmBtn.disabled = !canAct;
+      document.querySelectorAll('[data-dir]').forEach(b => (b.disabled = !canAct || trapMode || myPlannedPath.length >= MAX_STEPS));
+
+      const showTrapBtn = canAct && me.hasTrap;
+      els.trapBtn.classList.toggle('hidden', !showTrapBtn);
+      els.trapBtn.classList.toggle('active', trapMode);
+      els.trapBtn.textContent = trapMode
+        ? 'Anuluj wybór (dotknij pole na planszy)'
+        : (myTrapIndex !== null ? '🎯 Zmień wytypowane pole' : '🎯 Zaznacz dodatkowe pole na tę rundę');
+
+      els.planInfo.classList.toggle('reveal', state.phase === 'reveal');
+      if (state.phase === 'finished') {
+        const win = state.players[state.winnerId];
+        els.planInfo.textContent = win ? `Koniec gry! Wygrywa ${win.nick}.` : 'Koniec gry — remis!';
+      } else if (state.phase === 'reveal') {
+        const hits = (state.hitPlayerIds || []).map(id => state.players[id]?.nick).filter(Boolean);
+        els.planInfo.textContent = hits.length
+          ? `ODSŁONIĘCIE (${state.revealLeft}s): na dziurze trafili ${hits.join(', ')} (-1 ♥)!`
+          : `ODSŁONIĘCIE (${state.revealLeft}s): wszyscy uniknęli dziur!`;
+      } else if (!me || !me.alive) {
+        els.planInfo.textContent = 'Odpadłeś — obserwujesz pozostałych graczy.';
+      } else if (trapMode) {
+        els.planInfo.textContent = 'Dotknij dowolne pole na planszy, które chcesz wytypować jako dziurę.';
+      } else if (me.ready) {
+        els.planInfo.textContent = `Ruch zablokowany! Czekamy na resztę (${readyCount}/${alive.length})...`;
+      } else {
+        els.planInfo.textContent = `Obstawianie: ${myPlannedPath.length}/${MAX_STEPS} kroków (dziury pojawią się po zatwierdzeniu wszystkich).`;
+      }
+
+      els.board.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      els.board.classList.toggle('trap-targeting', trapMode);
+      const posMap = new Map();
+      for (const p of players) {
+        if (p.alive) posMap.set(`${p.x},${p.y}`, p);
+      }
+      const previewSet = new Set(myPlannedPath.map(pt => `${pt.x},${pt.y}`));
+      const hitSet = new Set(state.hitPlayerIds || []);
+
+      let html = '';
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          const idx = y * n + x;
+          const isHole = state.phase === 'reveal' && state.tiles[idx] === TILE_HOLE;
+          const p = posMap.get(`${x},${y}`);
+          const cls = ['cell'];
+          if (isHole) cls.push('hole-tile');
+          else cls.push('stable-tile');
+          if (state.phase === 'planning' && myTrapIndex === idx) cls.push('trap-armed');
+          if (state.phase === 'planning' && previewSet.has(`${x},${y}`)) cls.push('preview-path');
+          if (p && p.id === myId) cls.push('me');
+          if (state.phase === 'reveal' && p && hitSet.has(p.id)) cls.push('hit-player');
+
+          let inner = '';
+          let style = '';
+          if (p) {
+            style = `style="background:${p.color};color:#080b11"`;
+            const awayDot = (!p.connected || p.away) ? `<span class="away">!</span>` : '';
+            inner = `${escapeHtml(p.nick.slice(0, 2).toUpperCase())}${awayDot}`;
+          }
+          html += `<div class="${cls.join(' ')}" data-x="${x}" data-y="${y}" ${style}>${inner}</div>`;
+        }
+      }
+      els.board.innerHTML = html;
+      renderLog();
+    }
+
+    // ================= ZDARZENIA =================
+    els.board.addEventListener('click', (e) => {
+      const cell = e.target.closest('.cell');
+      if (!cell) return;
+      handleBoardClick(parseInt(cell.dataset.x, 10), parseInt(cell.dataset.y, 10));
+    });
+
+    els.trapBtn.addEventListener('click', () => {
+      trapMode = !trapMode;
+      renderAll();
+    });
+
+    els.createBtn.addEventListener('click', () => {
+      const nick = (els.nickInput.value.trim() || 'Host').slice(0, 14);
+      localStorage.setItem('ok_nick', nick);
+      const code = normalizeCode(els.codeInput.value) || Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      els.codeInput.value = code;
+      hostRoom(code, parseInt(els.gridSelect.value, 10) || 10, nick);
+    });
+    els.joinBtn.addEventListener('click', () => {
+      const nick = (els.nickInput.value.trim() || 'Gracz').slice(0, 14);
+      localStorage.setItem('ok_nick', nick);
+      const code = normalizeCode(els.codeInput.value);
+      if (!code) { showBanner('Wpisz kod pokoju.'); return; }
+      joinRoom(code, nick, false);
+    });
+    els.copyCodeBtn.addEventListener('click', async () => {
+      if (!roomCode) return;
+      try { await navigator.clipboard.writeText(roomCode); } catch {}
+      els.copyCodeBtn.textContent = 'Skopiowano!';
+      setTimeout(() => (els.copyCodeBtn.textContent = 'Kopiuj kod'), 1200);
+    });
+    els.startBtn.addEventListener('click', startGame);
+    els.restartBtn.addEventListener('click', startGame);
+    els.leaveBtn.addEventListener('click', leaveRoom);
+
+    document.querySelectorAll('[data-dir]').forEach(btn => {
+      btn.addEventListener('click', () => planStep(btn.dataset.dir));
+    });
+    els.undoBtn.addEventListener('click', undoStep);
+    els.confirmBtn.addEventListener('click', confirmMove);
+
+    document.addEventListener('visibilitychange', () => {
+      if (!roomCode || intentionalLeave) return;
+      const hidden = document.hidden;
+      if (isHost) {
+        if (state.players[myId]) state.players[myId].away = hidden;
+        broadcastState();
+      } else if (hostConn && hostConn.open) {
+        try { hostConn.send({ type: 'AWAY', playerId: myId, away: hidden }); } catch {}
+      }
+      if (!hidden && !isHost && (!hostConn || !hostConn.open)) {
+        joinRoom(roomCode, els.nickInput.value.trim() || 'Gracz', true);
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const saved = loadSession();
+      if (saved && saved.roomCode) {
+        els.codeInput.value = saved.roomCode;
+        if (saved.nick) els.nickInput.value = saved.nick;
+        showBanner(`Wznawiam sesję w pokoju ${saved.roomCode}...`);
+        if (saved.isHost) {
+          hostRoom(saved.roomCode, parseInt(els.gridSelect.value, 10) || 10, saved.nick || 'Host');
+        } else {
+          joinRoom(saved.roomCode, saved.nick || 'Gracz', true);
+        }
+      }
+    });
+  </script>
+</body>
+</html>
